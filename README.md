@@ -2,8 +2,6 @@
 
 A lightweight, browser-based tool for compressing and resizing images in bulk. Optimize your images for websites, apps, social media, SEO, and email marketing with ease. Features include adjustable JPEG quality (0-100%), multiple resize options, a real-time processing progress bar, and ZIP file output.
 
-![Demo Screenshot](https://via.placeholder.com/800x400?text=Batch+Image+Compressor+Demo) <!-- Thay bằng ảnh chụp màn hình thực tế -->
-
 ## Key Features
 - 📸 **Bulk Image Compression**: Adjust JPEG quality from 0-100% for optimal file size.
 - 📏 **Flexible Resize Options**:
