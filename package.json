@@ -1,0 +1,24 @@
+{
+  "name": "image-compress-tools",
+  "private": true,
+  "type": "module",
+  "description": "Only needed to rebuild vendor/. The site itself is static and has no build step.",
+  "scripts": {
+    "vendor": "node tools/build-vendor.mjs",
+    "start": "python3 -m http.server 8000"
+  },
+  "devDependencies": {
+    "@fontsource-variable/roboto": "^5.2.0",
+    "@jsquash/avif": "2.1.1",
+    "@jsquash/jpeg": "1.6.0",
+    "@jsquash/oxipng": "2.3.0",
+    "@jsquash/webp": "1.5.0",
+    "@material-symbols/svg-400": "^0.40.0",
+    "@material/material-color-utilities": "^0.3.0",
+    "esbuild": "^0.25.0",
+    "fflate": "0.8.4",
+    "heic-to": "1.6.7",
+    "pica": "9.0.1",
+    "upng-js": "2.1.0"
+  }
+}

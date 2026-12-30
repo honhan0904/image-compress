@@ -1,131 +1,173 @@
-<script type="text/javascript">
-        var gk_isXlsx = false;
-        var gk_xlsxFileLookup = {};
-        var gk_fileData = {};
-        function filledCell(cell) {
-          return cell !== '' && cell != null;
-        }
-        function loadFileData(filename) {
-        if (gk_isXlsx && gk_xlsxFileLookup[filename]) {
-            try {
-                var workbook = XLSX.read(gk_fileData[filename], { type: 'base64' });
-                var firstSheetName = workbook.SheetNames[0];
-                var worksheet = workbook.Sheets[firstSheetName];
-
-                // Convert sheet to JSON to filter blank rows
-                var jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1, blankrows: false, defval: '' });
-                // Filter out blank rows (rows where all cells are empty, null, or undefined)
-                var filteredData = jsonData.filter(row => row.some(filledCell));
-
-                // Heuristic to find the header row by ignoring rows with fewer filled cells than the next row
-                var headerRowIndex = filteredData.findIndex((row, index) =>
-                  row.filter(filledCell).length >= filteredData[index + 1]?.filter(filledCell).length
-                );
-                // Fallback
-                if (headerRowIndex === -1 || headerRowIndex > 25) {
-                  headerRowIndex = 0;
-                }
-
-                // Convert filtered JSON back to CSV
-                var csv = XLSX.utils.aoa_to_sheet(filteredData.slice(headerRowIndex)); // Create a new sheet from filtered array of arrays
-                csv = XLSX.utils.sheet_to_csv(csv, { header: 1 });
-                return csv;
-            } catch (e) {
-                console.error(e);
-                return "";
-            }
-        }
-        return gk_fileData[filename] || "";
-        }
-        </script><!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Batch Image Compressor</title>
-  <!-- Google Fonts: Inter -->
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
-  <!-- Tailwind CSS từ CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Liên kết file CSS riêng -->
+  <meta name="description" content="Compress, resize and convert images in bulk. Everything runs in your browser; nothing is uploaded.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="vendor/theme.css">
   <link rel="stylesheet" href="styles.css">
+  <script type="module" src="script.js"></script>
 </head>
-<body class="bg-gradient-to-br from-blue-50 to-gray-200 flex flex-col items-center justify-between min-h-screen">
-  <div class="bg-white p-8 rounded-2xl shadow-2xl w-full max-w-lg my-10 transform transition-all duration-300 hover:shadow-xl">
-    <h1 class="text-3xl font-extrabold mb-6 text-center text-gray-900 tracking-tight">Batch Image Compressor</h1>
-    
-    <div class="mb-6">
-      <label class="block text-sm font-semibold text-gray-800 mb-2">Select Images</label>
-      <input type="file" id="imageInput" accept="image/*" multiple class="block w-full text-sm text-gray-500 file:mr-4 file:py-3 file:px-5 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-700 transition duration-200 cursor-pointer">
-    </div>
+<body>
+  <header class="top-bar">
+    <img src="icon.svg" alt="" width="32" height="32">
+    <h1 data-i18n="title">Batch Image Compressor</h1>
+    <button class="text-button" id="langBtn" type="button"></button>
+    <button class="icon-button" id="themeBtn" type="button"></button>
+  </header>
 
-    <div class="mb-6">
-      <label class="block text-sm font-semibold text-gray-800 mb-2">Quality (0-100%)</label>
-      <input type="range" id="qualitySlider" min="0" max="100" value="80" class="w-full h-2 bg-gray-200 rounded-full cursor-pointer accent-blue-600">
-      <span id="qualityValue" class="text-sm text-gray-600 mt-2 block text-center">80%</span>
-    </div>
-
-    <div class="mb-6">
-      <label class="block text-sm font-semibold text-gray-800 mb-2">Resize Options</label>
-      <select id="resizeOption" class="block w-full p-3 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:border-blue-600 transition duration-200 bg-gray-50">
-        <option value="keepRatio">Keep Aspect Ratio</option>
-        <option value="scaleWidth">Scale by Width</option>
-        <option value="scaleHeight">Scale by Height</option>
-        <option value="custom">Custom Size</option>
-      </select>
-    </div>
-
-    <div id="sizeInputs" class="hidden mb-6">
-      <div id="widthInputGroup">
-        <label class="block text-sm font-semibold text-gray-800 mb-2">Width (px)</label>
-        <input type="number" id="widthInput" min="1" placeholder="Width" class="block w-full p-3 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:border-blue-600 transition duration-200 bg-gray-50">
-      </div>
-      <div id="heightInputGroup" class="hidden mt-4">
-        <label class="block text-sm font-semibold text-gray-800 mb-2">Height (px)</label>
-        <input type="number" id="heightInput" min="1" placeholder="Height" class="block w-full p-3 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:border-blue-600 transition duration-200 bg-gray-50">
-      </div>
-      <label id="scaleDownGroup" class="mt-4 flex items-center">
-        <input type="checkbox" id="scaleDown" class="mr-2 h-4 w-4 text-blue-600 focus:ring-blue-600 border-gray-300 rounded cursor-pointer">
-        <span class="text-sm text-gray-700 font-medium">Scale Down to Fit (Keep Aspect Ratio)</span>
+  <main>
+    <section class="workspace">
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="imageInput" accept="image/*,.heic,.heif,.avif" multiple>
+        <svg class="icon"><use href="vendor/icons.svg#add_photo_alternate"/></svg>
+        <span class="title-large" data-i18n="dropTitle"></span>
+        <span class="body-medium" data-i18n="dropHint"></span>
       </label>
-    </div>
 
-    <button id="compressBtn" class="w-full bg-blue-600 text-white py-3 px-4 rounded-lg hover:bg-blue-700 transition duration-200 font-semibold text-sm tracking-wide">Compress Images</button>
-
-    <div id="processProgress" class="hidden mt-4">
-      <div class="w-full bg-gray-200 rounded-full h-2.5">
-        <div id="processBar" class="bg-green-600 h-2.5 rounded-full" style="width: 0%"></div>
+      <div class="list-header" id="listHeader" hidden>
+        <p class="title-medium" id="summary" aria-live="polite"></p>
+        <button class="text-button" id="clearBtn" type="button">
+          <svg class="icon"><use href="vendor/icons.svg#delete_sweep"/></svg><span data-i18n="clear"></span>
+        </button>
       </div>
-      <p id="processText" class="text-sm text-gray-600 mt-1">Processing: 0%</p>
-    </div>
+      <ul class="list" id="list"></ul>
+    </section>
 
-    <div id="result" class="mt-6 hidden">
-      <h2 class="text-xl font-semibold text-gray-800 mb-4">Results</h2>
-      <div id="outputImages" class="grid grid-cols-2 gap-4"></div>
-      <a id="downloadZip" class="mt-4 inline-block bg-green-600 text-white py-3 px-6 rounded-lg hover:bg-green-700 transition duration-200 font-semibold text-sm tracking-wide">Download ZIP</a>
-      <p id="fileSizes" class="mt-4 text-sm text-gray-600 leading-relaxed"></p>
-    </div>
+    <form class="settings" id="settings" aria-labelledby="settingsTitle">
+      <h2 class="title-large" id="settingsTitle" data-i18n="settings"></h2>
 
-    <div id="recommendations" class="mt-8">
-      <h2 class="text-xl font-semibold text-gray-800 mb-4">Recommended Settings</h2>
-      <ul class="list-disc list-inside text-sm text-gray-700 space-y-2">
-        <li><strong>Website & App:</strong> Width: 2048px, Quality: 60% ( balances quality and file size for fast loading )</li>
-        <li><strong>Social Media:</strong> Width: 1200px, Quality: 70% ( ideal for Facebook, Twitter, LinkedIn posts )</li>
-        <li><strong>SEO Optimization:</strong> File size < 100KB, Quality: 50-70% ( improves page load speed )</li>
-        <li><strong>Mobile Devices:</strong> Width: 1080px, Quality: 60% ( optimized for Full HD screens and mobile data )</li>
-        <li><strong>Email Marketing:</strong> Width: 600px, Quality: 80% ( ensures clarity in email clients )</li>
-      </ul>
-    </div>
+      <fieldset>
+        <legend data-i18n="presets"></legend>
+        <div class="chips" id="presets"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend data-i18n="format"></legend>
+        <div class="segmented">
+          <label><input type="radio" name="format" value="original" checked><span data-i18n="original"></span></label>
+          <label><input type="radio" name="format" value="jpeg"><span>JPG</span></label>
+          <label><input type="radio" name="format" value="webp"><span>WebP</span></label>
+          <label><input type="radio" name="format" value="avif"><span>AVIF</span></label>
+          <label><input type="radio" name="format" value="png"><span>PNG</span></label>
+        </div>
+        <p class="support" id="formatHint"></p>
+      </fieldset>
+
+      <fieldset>
+        <legend data-i18n="compression"></legend>
+        <div class="segmented">
+          <label><input type="radio" name="mode" value="quality" checked><span data-i18n="byQuality"></span></label>
+          <label><input type="radio" name="mode" value="target"><span data-i18n="byTarget"></span></label>
+        </div>
+        <div class="row" data-show="quality">
+          <input type="range" name="quality" id="quality" min="1" max="100" value="80" data-i18n-label="quality">
+          <output for="quality" id="qualityValue">80</output>
+        </div>
+        <div data-show="target">
+          <label class="field"><input type="number" name="targetKB" min="1" value="100" placeholder=" " inputmode="numeric"><span data-i18n="targetLabel"></span><i>KB</i></label>
+          <p class="support" data-i18n="targetHint"></p>
+        </div>
+        <label class="field" data-show="png">
+          <select name="pngColors">
+            <option value="0" data-i18n="pngLossless"></option>
+            <option value="256" selected data-i18n="png256"></option>
+            <option value="128" data-i18n="png128"></option>
+            <option value="64" data-i18n="png64"></option>
+          </select>
+          <span data-i18n="pngColors"></span>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend data-i18n="size"></legend>
+        <label class="field">
+          <select name="resizeMode">
+            <option value="none" data-i18n="resizeNone"></option>
+            <option value="width" data-i18n="resizeWidth"></option>
+            <option value="height" data-i18n="resizeHeight"></option>
+            <option value="fit" data-i18n="resizeFit"></option>
+            <option value="percent" data-i18n="resizePercent"></option>
+            <option value="exact" data-i18n="resizeExact"></option>
+          </select>
+          <span data-i18n="resizeLabel"></span>
+        </label>
+        <div class="row">
+          <label class="field" data-show="width"><input type="number" name="width" min="1" max="16384" value="2048" placeholder=" " inputmode="numeric"><span data-i18n="width"></span><i>px</i></label>
+          <label class="field" data-show="height"><input type="number" name="height" min="1" max="16384" value="2048" placeholder=" " inputmode="numeric"><span data-i18n="height"></span><i>px</i></label>
+          <label class="field" data-show="percent"><input type="number" name="percent" min="1" max="400" value="50" placeholder=" " inputmode="numeric"><span data-i18n="percent"></span><i>%</i></label>
+        </div>
+        <label class="field" data-show="exact">
+          <select name="fill">
+            <option value="crop" data-i18n="fillCrop"></option>
+            <option value="stretch" data-i18n="fillStretch"></option>
+          </select>
+          <span data-i18n="fill"></span>
+        </label>
+        <label class="switch-row" data-show="noEnlarge">
+          <span data-i18n="noEnlarge"></span><input type="checkbox" role="switch" name="noEnlarge" checked>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend data-i18n="output"></legend>
+        <label class="field"><input type="text" name="rename" value="compressed_{name}" placeholder=" " spellcheck="false" autocomplete="off"><span data-i18n="rename"></span></label>
+        <p class="support" data-i18n="renameHint"></p>
+        <label class="switch-row">
+          <span><span data-i18n="keepExif"></span><small data-i18n="keepExifHint"></small></span>
+          <input type="checkbox" role="switch" name="keepExif">
+        </label>
+        <label class="switch-row" data-show="background">
+          <span data-i18n="background"></span><input type="color" name="background" value="#ffffff">
+        </label>
+      </fieldset>
+    </form>
+  </main>
+
+  <div class="action-bar" id="actionBar" hidden>
+    <div class="progress" id="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
+    <span class="body-medium" id="progressText"></span>
+    <button class="tonal-button" id="zipBtn" type="button" hidden>
+      <svg class="icon"><use href="vendor/icons.svg#folder_zip"/></svg><span data-i18n="downloadZip"></span>
+    </button>
+    <button class="filled-button" id="compressBtn" type="button">
+      <svg class="icon"><use href="vendor/icons.svg#bolt"/></svg><span></span>
+    </button>
   </div>
 
-  <footer class="bg-gray-900 text-white w-full py-5 text-center">
-    <p class="text-sm font-medium tracking-wide">© 2025 Hồ Nhân. All rights reserved.</p>
-  </footer>
+  <dialog class="compare" id="compare" aria-labelledby="compareTitle">
+    <header>
+      <button class="icon-button" id="compareClose" type="button" data-i18n-label="close"><svg class="icon"><use href="vendor/icons.svg#close"/></svg></button>
+      <h2 class="title-large" id="compareTitle"></h2>
+      <button class="tonal-button" id="compareZoom" type="button"></button>
+    </header>
+    <div class="stage" id="stage">
+      <div class="canvas" id="stageCanvas">
+        <img id="imgAfter" alt="" draggable="false">
+        <img id="imgBefore" alt="" draggable="false">
+        <div class="divider"></div>
+      </div>
+    </div>
+    <footer>
+      <div class="labels"><span id="labelBefore"></span><span id="labelAfter"></span></div>
+      <input type="range" id="comparePos" min="0" max="100" value="50" data-i18n-label="comparePos">
+      <div class="row" id="ownQualityRow">
+        <label for="ownQuality" data-i18n="ownQuality"></label>
+        <input type="range" id="ownQuality" min="1" max="100">
+        <output for="ownQuality" id="ownQualityValue"></output>
+        <button class="filled-button" id="ownQualityApply" type="button" data-i18n="apply"></button>
+      </div>
+    </footer>
+  </dialog>
 
-  <!-- Tải các thư viện -->
-  <script src="https://unpkg.com/pica@9.0.1/dist/pica.min.js"></script>
-  <script src="https://unpkg.com/jszip@3.10.1/dist/jszip.min.js"></script>
-  <script src="https://unpkg.com/file-saver@2.0.5/dist/FileSaver.min.js"></script>
-  <script src="script.js"></script>
+  <div class="snackbar" id="snackbar" role="status"></div>
+
+  <footer class="page-footer body-medium">
+    <span data-i18n="privacy"></span><br>© 2025 Hồ Nhân. All rights reserved.
+  </footer>
 </body>
 </html>
