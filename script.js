@@ -1,5 +1,7 @@
+import { editImage } from './js/editor.js';
+import { drawEdited, editedSize } from './js/geometry.js';
 import { lang, setLang, t } from './js/i18n.js';
-import { readExif } from './js/metadata.js';
+import { readExif, sniff } from './js/metadata.js';
 
 const $ = (id) => document.getElementById(id);
 const form = $('settings');
@@ -11,9 +13,8 @@ const store = {
   set(key, value) { try { localStorage.setItem(`image-compress.${key}`, JSON.stringify(value)); } catch { /* private mode */ } },
 };
 
-/** @type {{id:number, file:File, state:string, el:HTMLElement, key?:string, result?:object, ownQuality?:number}[]} */
+/** @type {{file:File, state:string, el:HTMLElement, key?:string, result?:object, ownQuality?:number, edits?:object, preview?:Blob}[]} */
 let items = [];
-let nextId = 1;
 
 const formatSize = (bytes) => {
   if (bytes < 1000) return `${bytes} B`;
@@ -37,6 +38,8 @@ function setValues(values) {
     if (!control) continue;
     if (control.type === 'checkbox') control.checked = value;
     else control.value = value;
+    // A saved choice that no longer exists would leave nothing selected.
+    if (control.value === '' && control.options) control.selectedIndex = 0;
   }
 }
 
@@ -50,6 +53,9 @@ function clampInt(value, min, max, fallback) {
   const n = Math.round(Number(value));
   return value !== '' && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 }
+
+const parseWidths = (text) =>
+  (text.match(/\d+/g) ?? []).map((n) => clampInt(n, 1, 16384, 0)).slice(0, 10);
 
 /** What the worker needs. An empty width or height means "not limited". */
 function readSettings() {
@@ -69,12 +75,24 @@ function readSettings() {
       percent: clampInt(v.percent, 1, 400, 100),
       fill: v.fill,
       noEnlarge: v.noEnlarge,
+      widths: v.resizeMode === 'multi' ? parseWidths(v.widths) : [],
+    },
+    animated: v.animated,
+    watermark: v.markType === 'none' ? { type: 'none' } : {
+      type: v.markType,
+      text: v.markText,
+      color: v.markColor,
+      position: v.markPosition,
+      size: Number(v.markSize),
+      opacity: Number(v.markOpacity),
+      logoId: logo.id,
     },
   };
 }
 
 function settingsFor(item, settings) {
-  return item.ownQuality && settings.mode === 'quality' ? { ...settings, quality: item.ownQuality } : settings;
+  const own = item.ownQuality && settings.mode === 'quality' ? { quality: item.ownQuality } : {};
+  return { ...settings, ...own, edits: item.edits ?? null };
 }
 
 const isFresh = (item, settings) => item.key === JSON.stringify(settingsFor(item, settings));
@@ -82,26 +100,34 @@ const isFresh = (item, settings) => item.key === JSON.stringify(settingsFor(item
 const paintRange = (el) => el.style.setProperty('--value', (el.value - el.min) / (el.max - el.min));
 
 function renderSettings() {
-  const { format, mode, resizeMode, quality } = formValues();
+  const { format, mode, resizeMode, quality, markType } = formValues();
   const visible = {
     quality: mode === 'quality' && format !== 'png',
     target: mode === 'target',
-    png: format === 'png' || format === 'original',
+    png: ['png', 'original', 'auto'].includes(format),
     width: ['width', 'fit', 'exact'].includes(resizeMode),
     height: ['height', 'fit', 'exact'].includes(resizeMode),
     percent: resizeMode === 'percent',
     exact: resizeMode === 'exact',
     noEnlarge: ['width', 'height', 'fit', 'percent'].includes(resizeMode),
+    multi: resizeMode === 'multi',
     background: format === 'jpeg',
+    mark: markType !== 'none',
+    markText: markType === 'text',
+    markLogo: markType === 'logo',
   };
   for (const el of form.querySelectorAll('[data-show]')) el.hidden = !visible[el.dataset.show];
   $('formatHint').textContent = t(`hint_${format}`);
   $('qualityValue').textContent = quality;
   paintRange($('quality'));
-  for (const chip of $('presets').children) {
-    const { icon: _, ...values } = PRESETS[chip.dataset.preset];
-    const current = formValues();
-    chip.ariaPressed = Object.entries(values).every(([k, v]) => String(current[k]) === String(v));
+  for (const name of ['markSize', 'markOpacity']) {
+    const range = form.elements[name];
+    paintRange(range);
+    range.nextElementSibling.textContent = `${range.value}%`;
+  }
+  const current = formValues();
+  for (const chip of $('presets').querySelectorAll('[aria-pressed]')) {
+    chip.ariaPressed = Object.entries(chip.preset).every(([k, v]) => String(current[k]) === String(v));
   }
 }
 
@@ -112,29 +138,102 @@ form.addEventListener('input', () => {
   renderAll();
 });
 
-for (const [name, preset] of Object.entries(PRESETS)) {
+function presetChip(label, iconName, values) {
   const chip = document.createElement('button');
   chip.type = 'button';
   chip.className = 'chip';
-  chip.dataset.preset = name;
-  chip.innerHTML = `${icon(preset.icon)}<span data-i18n="preset${name}"></span>`;
+  chip.innerHTML = `${iconName ? icon(iconName) : ''}<span></span>`;
+  chip.querySelector('span').textContent = label;
+  chip.preset = values;
+  chip.ariaPressed = false;
   chip.addEventListener('click', () => {
-    setValues(preset);
+    setValues(values);
     form.dispatchEvent(new Event('input'));
   });
-  $('presets').append(chip);
+  return chip;
 }
+
+/** Built-in presets, the user's own, and the button that saves a new one. */
+function renderPresets() {
+  const builtIn = Object.entries(PRESETS).map(([name, { icon: iconName, ...values }]) =>
+    presetChip(t(`preset${name}`), iconName, values));
+  const own = (store.get('presets') ?? []).map(({ name, values }) => {
+    const group = document.createElement('span');
+    group.className = 'chip-group';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'icon-button';
+    remove.innerHTML = icon('close');
+    remove.ariaLabel = remove.title = t('deletePreset', { name });
+    remove.addEventListener('click', () => {
+      store.set('presets', store.get('presets').filter((p) => p.name !== name));
+      snackbar(t('presetDeleted', { name }));
+      renderPresets();
+    });
+    group.append(presetChip(name, '', values), remove);
+    return group;
+  });
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'chip';
+  add.innerHTML = `${icon('bookmark_add')}<span></span>`;
+  add.querySelector('span').textContent = t('savePreset');
+  add.addEventListener('click', () => {
+    $('presetName').value = '';
+    $('presetDialog').returnValue = '';
+    $('presetDialog').showModal();
+  });
+  $('presets').replaceChildren(...builtIn, ...own, add);
+  renderSettings();
+}
+
+$('presetDialog').addEventListener('close', () => {
+  const name = $('presetName').value.trim();
+  if ($('presetDialog').returnValue !== 'save' || !name) return;
+  const others = (store.get('presets') ?? []).filter((p) => p.name !== name);
+  store.set('presets', [...others, { name, values: formValues() }]);
+  renderPresets();
+});
+
+// --- Watermark logo ---------------------------------------------------------------
+
+const logo = { id: 0, blob: null };
+
+$('logoBtn').addEventListener('click', () => $('logoInput').click());
+$('logoInput').addEventListener('change', async (event) => {
+  const [file] = event.target.files;
+  event.target.value = '';
+  if (!file) return;
+  try {
+    // Through an <img>, so that SVG logos work; workers cannot read those.
+    const img = await loadImage(file);
+    const [w, h] = [img.naturalWidth || 512, img.naturalHeight || 512];
+    const k = Math.min(1, 1600 / Math.max(w, h));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * k));
+    canvas.height = Math.max(1, Math.round(h * k));
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    logo.blob = await new Promise((resolve) => canvas.toBlob(resolve));
+    logo.id++;
+    URL.revokeObjectURL($('logoPreview').src);
+    $('logoPreview').src = URL.createObjectURL(logo.blob);
+    $('logoPreview').hidden = false;
+    renderAll();
+  } catch {
+    snackbar(t('logoFailed'));
+  }
+});
 
 // --- Adding files ---------------------------------------------------------------
 
 const looksLikeImage = (file) =>
-  file.type.startsWith('image/') || /\.(jpe?g|png|webp|avif|hei[cf]|gif|bmp|svg|tiff?)$/i.test(file.name);
+  file.type.startsWith('image/') || /\.(jpe?g|png|webp|avif|hei[cf]|gif|bmp|svg|jxl|tiff?)$/i.test(file.name);
 
 function addFiles(files) {
   const images = files.filter(looksLikeImage);
   if (images.length < files.length) snackbar(t('notImages', { n: files.length - images.length }));
   for (const file of images) {
-    const item = { id: nextId++, file, state: 'new', el: document.createElement('li') };
+    const item = { file, state: 'new', el: document.createElement('li') };
     item.el.className = 'item';
     item.el.innerHTML = `
       <div class="thumb">${icon('image')}</div>
@@ -144,6 +243,8 @@ function addFiles(files) {
       </div>
       <span class="badge"></span>
       <div class="actions">
+        <button class="icon-button" type="button" data-action="edit">${icon('crop_rotate')}</button>
+        <button class="icon-button" type="button" data-action="copyHtml">${icon('code')}</button>
         <button class="icon-button" type="button" data-action="compare">${icon('compare')}</button>
         <button class="icon-button" type="button" data-action="download">${icon('download')}</button>
         <button class="icon-button" type="button" data-action="remove">${icon('close')}</button>
@@ -173,6 +274,40 @@ function inspect(item) {
   }).catch(() => {});
 }
 
+async function loadImage(blob) {
+  const img = new Image();
+  const url = URL.createObjectURL(blob);
+  try {
+    img.src = url;
+    await img.decode();
+    return img;
+  } finally {
+    URL.revokeObjectURL(url); // the image is already in memory
+  }
+}
+
+/** A blob that an <img> can show: the file itself, or a PNG copy of HEIC and JPEG XL. */
+async function viewable(blob) {
+  try {
+    await loadImage(blob);
+    return blob;
+  } catch {
+    const type = sniff(new Uint8Array(await blob.slice(0, 4096).arrayBuffer()));
+    if (type === 'heic') {
+      const { heicTo } = await import('./vendor/heic-to.js');
+      return heicTo({ blob, type: 'image/png' });
+    }
+    if (type === 'jxl') {
+      const worker = newWorker();
+      const { blob: png } = await call(worker, { preview: blob }).finally(() => worker.terminate());
+      if (png) return png;
+    }
+    throw new Error(t('failed'));
+  }
+}
+
+const sourceView = async (item) => (item.preview ??= await viewable(item.file));
+
 async function drawThumb(item, blob) {
   try {
     const bitmap = await createImageBitmap(blob, { resizeWidth: 160, resizeQuality: 'medium' });
@@ -183,7 +318,7 @@ async function drawThumb(item, blob) {
     bitmap.close();
     item.el.querySelector('.thumb').replaceChildren(canvas);
     item.hasThumb = true;
-  } catch { /* HEIC and SVG get theirs from the result */ }
+  } catch { /* HEIC, SVG and JPEG XL get theirs from the result */ }
 }
 
 async function filesFromDrop(transfer) {
@@ -229,6 +364,7 @@ addEventListener('paste', (event) => {
 // --- Compressing ------------------------------------------------------------------
 
 const POOL_SIZE = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+const newWorker = () => new Worker('js/worker.js', { type: 'module' });
 let workers = [];
 let run = null; // { queue, total, done }
 
@@ -242,25 +378,14 @@ function call(worker, message, transfer = []) {
 
 /** Decodes what a worker cannot: SVG, and HEIC outside Safari. */
 async function decodeOnPage(item, type) {
-  if (type === 'heic') {
-    const { heicTo } = await import('./vendor/heic-to.js');
-    item.preview ??= await heicTo({ blob: item.file, type: 'image/png' });
-    return createImageBitmap(item.preview);
-  }
+  if (type === 'heic') return createImageBitmap(await sourceView(item));
   if (type !== 'svg') return null;
-  const img = new Image();
-  const url = URL.createObjectURL(new Blob([item.file], { type: 'image/svg+xml' }));
-  try {
-    img.src = url;
-    await img.decode();
-    return await createImageBitmap(img, { resizeWidth: img.naturalWidth || 1024, resizeHeight: img.naturalHeight || 1024 });
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const img = await loadImage(new Blob([item.file], { type: 'image/svg+xml' }));
+  return createImageBitmap(img, { resizeWidth: img.naturalWidth || 1024, resizeHeight: img.naturalHeight || 1024 });
 }
 
-async function processItem(worker, item, settings) {
-  const message = { id: item.id, file: item.file, settings };
+async function processItem(worker, item, settings, threads) {
+  const message = { file: item.file, settings, logo: settings.watermark.type === 'logo' ? logo.blob : null, threads };
   let result = await call(worker, message);
   if (result.status === 'needs-bitmap') {
     const bitmap = await decodeOnPage(item, result.type).catch(() => null);
@@ -278,7 +403,9 @@ async function compress(queue) {
   renderAll();
 
   const count = Math.min(POOL_SIZE, queue.length);
-  while (workers.length < count) workers.push(new Worker('js/worker.js', { type: 'module' }));
+  // With fewer images than cores to feed, one image may use several threads.
+  const spare = queue.length < POOL_SIZE || queue.length === 1;
+  while (workers.length < count) workers.push(newWorker());
 
   await Promise.all(workers.slice(0, count).map(async (_, slot) => {
     while (run === current && current.queue.length) {
@@ -289,13 +416,13 @@ async function compress(queue) {
       render(item);
       let result;
       try {
-        result = await processItem(workers[slot], item, own);
+        result = await processItem(workers[slot], item, own, spare);
       } catch (error) {
         // A crash (usually out of memory) leaves the worker unusable.
         result = { status: 'error', message: error.message };
         if (run === current) {
           workers[slot].terminate();
-          workers[slot] = new Worker('js/worker.js', { type: 'module' });
+          workers[slot] = newWorker();
         }
       }
       if (run !== current) return;
@@ -303,7 +430,7 @@ async function compress(queue) {
       item.result = result;
       item.key = JSON.stringify(own);
       current.done++;
-      if (!item.hasThumb && result.blob) drawThumb(item, result.blob);
+      if (!item.hasThumb && result.blob) drawThumb(item, item.preview ?? result.blob);
       render(item);
       renderTotals();
     }
@@ -331,26 +458,57 @@ $('compressBtn').addEventListener('click', () => {
 
 // --- Downloading ----------------------------------------------------------------------
 
-const EXTENSION = { jpeg: 'jpg', webp: 'webp', avif: 'avif', png: 'png' };
+const EXTENSION = { jpeg: 'jpg', webp: 'webp', avif: 'avif', png: 'png', jxl: 'jxl', svg: 'svg' };
 
-/** Output names for every finished image, unique without regard to case. */
+/** Files to save for every finished image. Names are unique without regard to case. */
 function outputs() {
   const used = new Set();
+  const pattern = form.elements.rename.value;
   return items.filter((item) => item.result?.blob).map((item) => {
     const { result, file } = item;
     const dot = file.name.lastIndexOf('.');
     const name = dot > 0 ? file.name.slice(0, dot) : file.name;
     const sourceExt = dot > 0 ? file.name.slice(dot + 1) : 'img';
-    const vars = { name, w: result.width ?? '', h: result.height ?? '', n: items.indexOf(item) + 1 };
-    const stem = form.elements.rename.value
-      .replace(/\{(name|w|h|n)\}/g, (_, key) => vars[key])
-      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || name;
-    const ext = EXTENSION[result.format] ?? sourceExt;
-    let full = `${stem}.${ext}`;
-    for (let i = 2; used.has(full.toLowerCase()); i++) full = `${stem} (${i}).${ext}`;
-    used.add(full.toLowerCase());
-    return { item, name: full, blob: result.blob };
+    const files = [result, ...(result.variants ?? [])].map((part) => {
+      const vars = { name, w: part.width ?? '', h: part.height ?? '', n: items.indexOf(item) + 1 };
+      let stem = pattern
+        .replace(/\{(name|w|h|n)\}/g, (_, key) => vars[key])
+        .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || name;
+      if (result.variants && !pattern.includes('{w}')) stem += `-${part.width}w`;
+      const ext = EXTENSION[result.format] ?? sourceExt;
+      let full = `${stem}.${ext}`;
+      for (let i = 2; used.has(full.toLowerCase()); i++) full = `${stem} (${i}).${ext}`;
+      used.add(full.toLowerCase());
+      return { name: full, blob: part.blob, width: part.width, height: part.height };
+    });
+    return { item, files };
   });
+}
+
+/** An <img> tag offering every width of one image. */
+function srcsetHtml(files) {
+  const url = (f) => encodeURIComponent(f.name).replace(/'/g, '%27');
+  const [largest] = files;
+  const srcset = [...files].reverse().map((f) => `${url(f)} ${f.width}w`).join(', ');
+  return `<img src="${url(largest)}" srcset="${srcset}" sizes="100vw" width="${largest.width}" height="${largest.height}" alt="">`;
+}
+
+/** Everything to export: the images, and one HTML file if there are srcsets. */
+function exportFiles(done = outputs()) {
+  const files = done.flatMap((o) => o.files);
+  const sets = done.filter((o) => o.item.result.variants);
+  if (sets.length) {
+    const html = sets.map((o) => srcsetHtml(o.files)).join('\n');
+    files.push({ name: 'srcset.html', blob: new Blob([`<!DOCTYPE html>\n<meta charset="utf-8">\n${html}\n`], { type: 'text/html' }) });
+  }
+  return files;
+}
+
+async function saveZip(files, name) {
+  const { zipSync } = await import('./vendor/fflate.js');
+  const entries = {};
+  for (const file of files) entries[file.name] = new Uint8Array(await file.blob.arrayBuffer());
+  save(new Blob([zipSync(entries, { level: 0 })], { type: 'application/zip' }), name);
 }
 
 function save(blob, name) {
@@ -364,21 +522,63 @@ function save(blob, name) {
 $('zipBtn').addEventListener('click', async () => {
   $('zipBtn').disabled = true;
   try {
-    const { zipSync } = await import('./vendor/fflate.js');
-    const entries = {};
-    for (const { name, blob } of outputs()) entries[name] = new Uint8Array(await blob.arrayBuffer());
-    save(new Blob([zipSync(entries, { level: 0 })], { type: 'application/zip' }), 'compressed_images.zip');
+    await saveZip(exportFiles(), 'compressed_images.zip');
   } catch (error) {
     snackbar(t('failedOther', { message: error.message }));
   }
   $('zipBtn').disabled = false;
 });
 
+// Chrome and Edge only; the button stays hidden elsewhere.
+$('folderBtn').addEventListener('click', async () => {
+  let folder;
+  try { folder = await showDirectoryPicker({ mode: 'readwrite' }); } catch { return; } // cancelled
+  try {
+    const taken = new Set();
+    for await (const name of folder.keys()) taken.add(name.toLowerCase());
+    const files = exportFiles();
+    for (const { name, blob } of files) {
+      // Never overwrite: this may well be the folder with the originals.
+      const [, stem, ext] = name.match(/^(.*)(\.[^.]+)$/);
+      let free = name;
+      for (let i = 2; taken.has(free.toLowerCase()); i++) free = `${stem} (${i})${ext}`;
+      taken.add(free.toLowerCase());
+      const stream = await (await folder.getFileHandle(free, { create: true })).createWritable();
+      await stream.write(blob);
+      await stream.close();
+    }
+    snackbar(t('savedFolder', { n: files.length, folder: folder.name }));
+  } catch (error) {
+    snackbar(t('failedOther', { message: error.message }));
+  }
+});
+
 const actions = {
+  async edit(item) {
+    try {
+      const image = await loadImage(await sourceView(item));
+      const edits = await editImage(image, item.edits);
+      if (edits === undefined) return;
+      item.edits = edits;
+      render(item);
+      renderTotals();
+    } catch {
+      snackbar(t('failed'));
+    }
+  },
+  async copyHtml(item) {
+    try {
+      await navigator.clipboard.writeText(srcsetHtml(outputs().find((o) => o.item === item).files));
+      snackbar(t('copied'));
+    } catch {
+      snackbar(t('copyFailed'));
+    }
+  },
   compare: openCompare,
   download(item) {
-    const { blob, name } = outputs().find((o) => o.item === item);
-    save(blob, name);
+    const output = outputs().find((o) => o.item === item);
+    if (output.files.length > 1) saveZip(exportFiles([output]), `${item.file.name}.zip`);
+    else save(output.files[0].blob, output.files[0].name);
   },
   remove(item) {
     items = items.filter((other) => other !== item);
@@ -398,19 +598,41 @@ $('clearBtn').addEventListener('click', () => {
 
 const compare = { dialog: $('compare'), item: null, urls: [], actual: false };
 
-function openCompare(item) {
+/** The original with the same crop and rotation as the result, so that both line up. */
+async function beforeView(item, edits) {
+  const blob = await sourceView(item);
+  if (!edits) return blob;
+  const img = await loadImage(blob);
+  const [w, h] = [img.naturalWidth, img.naturalHeight];
+  const size = editedSize(w, h, edits);
+  const canvas = document.createElement('canvas');
+  canvas.width = size.width;
+  canvas.height = size.height;
+  drawEdited(canvas.getContext('2d'), img, w, h, edits, size.x, size.y);
+  return new Promise((resolve) => canvas.toBlob(resolve));
+}
+
+async function openCompare(item) {
+  const { result, file } = item;
+  const used = JSON.parse(item.key);
+  let views;
+  try {
+    views = await Promise.all([beforeView(item, used.edits), viewable(result.blob)]);
+  } catch {
+    snackbar(t('failed'));
+    return;
+  }
   closeUrls();
   compare.item = item;
-  const { result, file } = item;
-  compare.urls = [item.preview ?? file, result.blob].map((blob) => URL.createObjectURL(blob));
+  compare.urls = views.map((blob) => URL.createObjectURL(blob));
   [$('imgBefore').src, $('imgAfter').src] = compare.urls;
   $('stageCanvas').style.setProperty('--w', result.width);
   $('stageCanvas').style.setProperty('--h', result.height);
-  $('imgBefore').style.objectFit = JSON.parse(item.key).resize.fill === 'crop' ? 'cover' : 'fill';
+  $('imgBefore').style.objectFit = used.resize.fill === 'crop' ? 'cover' : 'fill';
   $('compareTitle').textContent = file.name;
   $('labelBefore').textContent = `${t('before')}: ${formatSize(file.size)}, ${result.srcWidth} × ${result.srcHeight}`;
   $('labelAfter').textContent = `${t('after')}: ${formatSize(result.blob.size)}, ${result.width} × ${result.height}`;
-  $('ownQualityRow').hidden = formValues().mode !== 'quality' || result.format === 'png';
+  $('ownQualityRow').hidden = formValues().mode !== 'quality' || ['png', 'svg'].includes(result.format);
   $('ownQuality').value = item.ownQuality ?? readSettings().quality;
   $('ownQualityApply').disabled = Boolean(run);
   paintOwnQuality();
@@ -482,6 +704,8 @@ function render(item, settings = readSettings()) {
   else if (compared) {
     parts.push(`${formatSize(file.size)} → ${formatSize(result.blob.size)}`, `${result.width} × ${result.height}`,
       EXTENSION[result.format].toUpperCase() + (result.quality && !result.kept ? ` ${result.quality}` : ''));
+    if (result.animation) parts.push(t('animation'));
+    if (result.variants?.length) parts.push(t('moreSizes', { n: result.variants.length }));
     if (result.missed) parts.push(t('missed'));
     if (result.kept) parts.push(t('kept'));
   } else {
@@ -506,7 +730,10 @@ function render(item, settings = readSettings()) {
     const { action } = button.dataset;
     button.ariaLabel = `${t(action)}: ${file.name}`;
     button.title = t(action);
-    button.hidden = (action === 'compare' && !compared) || (action === 'download' && !finished);
+    button.hidden = (action === 'compare' && !compared) || (action === 'download' && !finished)
+      || (action === 'copyHtml' && !result?.variants) || (action === 'edit' && state === 'error');
+    button.disabled = action === 'edit' && (state === 'working' || state === 'queued');
+    if (action === 'edit') button.classList.toggle('selected', Boolean(item.edits));
   }
 }
 
@@ -529,6 +756,7 @@ function renderTotals(settings = readSettings()) {
   $('progress').firstElementChild.style.width = `${percent}%`;
   $('progressText').textContent = run ? t('progress', { done: run.done, n: run.total }) : '';
   $('zipBtn').hidden = Boolean(run) || !done.length;
+  $('folderBtn').hidden = $('zipBtn').hidden || !('showDirectoryPicker' in window);
   $('compressBtn').disabled = !run && !pending;
   $('compressBtn').querySelector('use').setAttribute('href',
     `vendor/icons.svg#${run ? 'stop_circle' : pending ? 'bolt' : 'check'}`);
@@ -565,7 +793,7 @@ function applyLang(next) {
   setLang(next);
   $('langBtn').innerHTML = `${icon('translate')}<span lang="${lang === 'vi' ? 'en' : 'vi'}">${lang === 'vi' ? 'English' : 'Tiếng Việt'}</span>`;
   renderTheme();
-  renderSettings();
+  renderPresets();
   renderAll();
 }
 

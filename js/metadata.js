@@ -19,6 +19,7 @@ export function sniff(b) {
   if (u32(b, 0) === 0x89504e47) return 'png';
   if (ascii(b, 0, 4) === 'RIFF' && ascii(b, 8, 4) === 'WEBP') return 'webp';
   if (ascii(b, 0, 4) === 'GIF8') return 'gif';
+  if (u16(b, 0) === 0xff0a || (u32(b, 0) === 12 && ascii(b, 4, 4) === 'JXL ')) return 'jxl';
   if (ascii(b, 0, 2) === 'BM') return 'bmp';
   if (['II*\0', 'MM\0*'].includes(ascii(b, 0, 4))) return 'tiff';
   if (ascii(b, 4, 4) === 'ftyp') {

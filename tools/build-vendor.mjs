@@ -16,8 +16,8 @@ await rm(out, { recursive: true, force: true });
 await mkdir(`${out}/fonts`, { recursive: true });
 
 // --- Codecs -----------------------------------------------------------------
-// Import the single-threaded encoders directly: the threaded ones need
-// COOP/COEP headers, which GitHub Pages cannot send.
+// Import the single-threaded encoders directly. Only AVIF is slow enough to be
+// worth a threaded build as well; sw.js adds the headers that threads need.
 const factory = (mod, meta) => `
   import create from '${mod}';
   import { defaultOptions } from '${meta}';
@@ -32,6 +32,17 @@ const entries = {
   jpeg: factory('@jsquash/jpeg/codec/enc/mozjpeg_enc.js', '@jsquash/jpeg/meta.js'),
   webp: factory('@jsquash/webp/codec/enc/webp_enc_simd.js', '@jsquash/webp/meta.js'),
   avif: factory('@jsquash/avif/codec/enc/avif_enc.js', '@jsquash/avif/meta.js'),
+  jxl: factory('@jsquash/jxl/codec/enc/jxl_enc.js', '@jsquash/jxl/meta.js'),
+  // Loads the unbundled threaded encoder, whose helper worker imports it by name.
+  'avif-threads': factory('./avif_enc_mt.js', '@jsquash/avif/meta.js'),
+  'jxl-decode': `
+    import create from '@jsquash/jxl/codec/dec/jxl_dec.js';
+    let ready;
+    export default (bytes) => (ready ??= create({ noInitialRun: true })).then((m) => {
+      const image = m.decode(bytes);
+      if (!image) throw new Error('Decoding error');
+      return image;
+    });`,
   oxipng: `
     import init, { optimise } from '@jsquash/oxipng/codec/pkg/squoosh_oxipng.js';
     let ready;
@@ -49,17 +60,22 @@ for (const [name, contents] of Object.entries(entries)) {
     outfile: `${out}/${name}.js`,
     bundle: true, format: 'esm', minify: true, target: 'es2022',
     platform: 'browser',
-    external: ['module', 'fs', 'path', 'url'],
+    external: ['module', 'fs', 'path', 'url', './avif_enc_mt.js'],
     define: { 'process.env.NODE_ENV': '"production"' },
     legalComments: 'none',
   });
 }
 for (const f of [
   'jpeg/codec/enc/mozjpeg_enc.wasm', 'webp/codec/enc/webp_enc_simd.wasm',
-  'avif/codec/enc/avif_enc.wasm', 'oxipng/codec/pkg/squoosh_oxipng_bg.wasm',
+  'avif/codec/enc/avif_enc.wasm', 'avif/codec/enc/avif_enc_mt.wasm',
+  'avif/codec/enc/avif_enc_mt.js', 'avif/codec/enc/avif_enc_mt.worker.mjs',
+  'jxl/codec/enc/jxl_enc.wasm', 'jxl/codec/dec/jxl_dec.wasm',
+  'oxipng/codec/pkg/squoosh_oxipng_bg.wasm',
 ]) await cp(nm(`@jsquash/${f}`), `${out}/${f.split('/').pop()}`);
 // LGPL-3.0: shipped unmodified, as its own replaceable file.
 await cp(nm('heic-to/dist/heic-to.min.js'), `${out}/heic-to.js`);
+
+await cp(nm('svgo/dist/svgo.browser.js'), `${out}/svgo.js`);
 
 // --- Font -------------------------------------------------------------------
 const ranges = {
@@ -98,6 +114,7 @@ const icons = [
   'add_photo_alternate', 'translate', 'dark_mode', 'light_mode', 'compare', 'download',
   'close', 'delete_sweep', 'folder_zip', 'bolt', 'stop_circle', 'check', 'error',
   'location_on', 'refresh', 'image', 'language', 'share', 'search', 'mobile', 'mail', 'tune',
+  'crop_rotate', 'rotate_left', 'rotate_right', 'flip', 'code', 'folder_open', 'keyboard_arrow_down', 'bookmark_add',
 ];
 let sprite = '<svg xmlns="http://www.w3.org/2000/svg">\n';
 for (const i of icons) {
@@ -112,7 +129,9 @@ await writeFile(`${out}/THIRD_PARTY.md`, `# Third-party files in this folder
 |---|---|---|
 | \`jpeg.js\`, \`mozjpeg_enc.wasm\` | @jsquash/jpeg (MozJPEG) | Apache-2.0; MozJPEG: BSD-style/IJG |
 | \`webp.js\`, \`webp_enc_simd.wasm\` | @jsquash/webp (libwebp) | Apache-2.0; libwebp: BSD-3-Clause |
-| \`avif.js\`, \`avif_enc.wasm\` | @jsquash/avif (libavif, libaom) | Apache-2.0; libavif/libaom: BSD-2-Clause |
+| \`avif*\` | @jsquash/avif (libavif, libaom) | Apache-2.0; libavif/libaom: BSD-2-Clause |
+| \`jxl*\` | @jsquash/jxl (libjxl) | Apache-2.0; libjxl: BSD-3-Clause |
+| \`svgo.js\` | svgo | MIT |
 | \`oxipng.js\`, \`squoosh_oxipng_bg.wasm\` | @jsquash/oxipng (OxiPNG) | Apache-2.0; OxiPNG: MIT |
 | \`upng.js\` | upng-js, pako | MIT |
 | \`pica.js\` | pica | MIT |

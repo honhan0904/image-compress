@@ -23,7 +23,7 @@
   <main>
     <section class="workspace">
       <label class="dropzone" id="dropzone">
-        <input type="file" id="imageInput" accept="image/*,.heic,.heif,.avif" multiple>
+        <input type="file" id="imageInput" accept="image/*,.heic,.heif,.avif,.jxl" multiple>
         <svg class="icon"><use href="vendor/icons.svg#add_photo_alternate"/></svg>
         <span class="title-large" data-i18n="dropTitle"></span>
         <span class="body-medium" data-i18n="dropHint"></span>
@@ -48,12 +48,14 @@
 
       <fieldset>
         <legend data-i18n="format"></legend>
-        <div class="segmented">
+        <div class="segmented wrap">
+          <label><input type="radio" name="format" value="auto"><span data-i18n="auto"></span></label>
           <label><input type="radio" name="format" value="original" checked><span data-i18n="original"></span></label>
           <label><input type="radio" name="format" value="jpeg"><span>JPG</span></label>
           <label><input type="radio" name="format" value="webp"><span>WebP</span></label>
           <label><input type="radio" name="format" value="avif"><span>AVIF</span></label>
           <label><input type="radio" name="format" value="png"><span>PNG</span></label>
+          <label><input type="radio" name="format" value="jxl"><span>JXL</span></label>
         </div>
         <p class="support" id="formatHint"></p>
       </fieldset>
@@ -81,6 +83,13 @@
           </select>
           <span data-i18n="pngColors"></span>
         </label>
+        <label class="field">
+          <select name="animated">
+            <option value="webp" data-i18n="animatedWebp"></option>
+            <option value="keep" data-i18n="animatedKeep"></option>
+          </select>
+          <span data-i18n="animatedLabel"></span>
+        </label>
       </fieldset>
 
       <fieldset>
@@ -93,6 +102,7 @@
             <option value="fit" data-i18n="resizeFit"></option>
             <option value="percent" data-i18n="resizePercent"></option>
             <option value="exact" data-i18n="resizeExact"></option>
+            <option value="multi" data-i18n="resizeMulti"></option>
           </select>
           <span data-i18n="resizeLabel"></span>
         </label>
@@ -100,6 +110,10 @@
           <label class="field" data-show="width"><input type="number" name="width" min="1" max="16384" value="2048" placeholder=" " inputmode="numeric"><span data-i18n="width"></span><i>px</i></label>
           <label class="field" data-show="height"><input type="number" name="height" min="1" max="16384" value="2048" placeholder=" " inputmode="numeric"><span data-i18n="height"></span><i>px</i></label>
           <label class="field" data-show="percent"><input type="number" name="percent" min="1" max="400" value="50" placeholder=" " inputmode="numeric"><span data-i18n="percent"></span><i>%</i></label>
+        </div>
+        <div data-show="multi">
+          <label class="field"><input type="text" name="widths" value="480, 960, 1600" placeholder=" " inputmode="numeric" autocomplete="off"><span data-i18n="widths"></span></label>
+          <p class="support" data-i18n="widthsHint"></p>
         </div>
         <label class="field" data-show="exact">
           <select name="fill">
@@ -111,6 +125,39 @@
         <label class="switch-row" data-show="noEnlarge">
           <span data-i18n="noEnlarge"></span><input type="checkbox" role="switch" name="noEnlarge" checked>
         </label>
+      </fieldset>
+
+      <fieldset>
+        <legend data-i18n="watermark"></legend>
+        <div class="segmented">
+          <label><input type="radio" name="markType" value="none" checked><span data-i18n="markNone"></span></label>
+          <label><input type="radio" name="markType" value="text"><span data-i18n="markText"></span></label>
+          <label><input type="radio" name="markType" value="logo"><span data-i18n="markLogo"></span></label>
+        </div>
+        <label class="field" data-show="markText"><input type="text" name="markText" value="© 2026" placeholder=" " autocomplete="off"><span data-i18n="markTextLabel"></span></label>
+        <label class="switch-row" data-show="markText">
+          <span data-i18n="markColor"></span><input type="color" name="markColor" value="#ffffff">
+        </label>
+        <div class="row" data-show="markLogo">
+          <img id="logoPreview" alt="" hidden>
+          <button class="tonal-button" id="logoBtn" type="button" data-i18n="chooseLogo"></button>
+          <input type="file" id="logoInput" accept="image/*" hidden>
+        </div>
+        <label class="field" data-show="mark">
+            <select name="markPosition">
+              <option value="br" data-i18n="pos_br"></option>
+              <option value="bl" data-i18n="pos_bl"></option>
+              <option value="bc" data-i18n="pos_bc"></option>
+              <option value="mc" data-i18n="pos_mc"></option>
+              <option value="tr" data-i18n="pos_tr"></option>
+              <option value="tl" data-i18n="pos_tl"></option>
+              <option value="tc" data-i18n="pos_tc"></option>
+              <option value="tile" data-i18n="pos_tile"></option>
+            </select>
+            <span data-i18n="markPosition"></span>
+        </label>
+        <label class="slider-row" data-show="mark"><span data-i18n="markSize"></span><input type="range" name="markSize" min="5" max="100" value="25"><output></output></label>
+        <label class="slider-row" data-show="mark"><span data-i18n="markOpacity"></span><input type="range" name="markOpacity" min="5" max="100" value="60"><output></output></label>
       </fieldset>
 
       <fieldset>
@@ -133,6 +180,9 @@
     <span class="body-medium" id="progressText"></span>
     <button class="tonal-button" id="zipBtn" type="button" hidden>
       <svg class="icon"><use href="vendor/icons.svg#folder_zip"/></svg><span data-i18n="downloadZip"></span>
+    </button>
+    <button class="tonal-button" id="folderBtn" type="button" hidden>
+      <svg class="icon"><use href="vendor/icons.svg#folder_open"/></svg><span data-i18n="saveFolder"></span>
     </button>
     <button class="filled-button" id="compressBtn" type="button">
       <svg class="icon"><use href="vendor/icons.svg#bolt"/></svg><span></span>
@@ -162,6 +212,42 @@
         <button class="filled-button" id="ownQualityApply" type="button" data-i18n="apply"></button>
       </div>
     </footer>
+  </dialog>
+
+  <dialog class="compare" id="editor" aria-labelledby="editorTitle">
+    <header>
+      <button class="icon-button" id="editorClose" type="button" data-i18n-label="cancel"><svg class="icon"><use href="vendor/icons.svg#close"/></svg></button>
+      <h2 class="title-large" id="editorTitle" data-i18n="editTitle"></h2>
+      <button class="text-button" id="editorReset" type="button" data-i18n="reset"></button>
+      <button class="filled-button" id="editorApply" type="button" data-i18n="apply"></button>
+    </header>
+    <div class="stage editor-stage">
+      <div class="canvas" id="editorCanvas">
+        <canvas></canvas>
+        <div class="crop" id="cropBox" tabindex="0" role="group" data-i18n-label="cropBox">
+          <i data-corner="tl"></i><i data-corner="tr"></i><i data-corner="bl"></i><i data-corner="br"></i>
+        </div>
+      </div>
+    </div>
+    <footer class="editor-tools">
+      <button class="icon-button" id="rotateLeft" type="button" data-i18n-label="rotateLeft"><svg class="icon"><use href="vendor/icons.svg#rotate_left"/></svg></button>
+      <button class="icon-button" id="rotateRight" type="button" data-i18n-label="rotateRight"><svg class="icon"><use href="vendor/icons.svg#rotate_right"/></svg></button>
+      <button class="icon-button" id="flipX" type="button" data-i18n-label="flipX"><svg class="icon"><use href="vendor/icons.svg#flip"/></svg></button>
+      <button class="icon-button turned" id="flipY" type="button" data-i18n-label="flipY"><svg class="icon"><use href="vendor/icons.svg#flip"/></svg></button>
+      <div class="chips" id="aspects" role="group" data-i18n-label="aspect"></div>
+      <output id="cropSize"></output>
+    </footer>
+  </dialog>
+
+  <dialog class="prompt" id="presetDialog" aria-labelledby="presetTitle">
+    <form method="dialog">
+      <h2 class="title-large" id="presetTitle" data-i18n="savePreset"></h2>
+      <label class="field"><input type="text" id="presetName" maxlength="30" required placeholder=" " autocomplete="off"><span data-i18n="presetName"></span></label>
+      <div class="row end">
+        <button class="text-button" type="submit" value="" formnovalidate data-i18n="cancel"></button>
+        <button class="filled-button" type="submit" value="save" data-i18n="save"></button>
+      </div>
+    </form>
   </dialog>
 
   <div class="snackbar" id="snackbar" role="status"></div>

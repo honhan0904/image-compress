@@ -4,7 +4,9 @@
 |---|---|---|
 | `jpeg.js`, `mozjpeg_enc.wasm` | @jsquash/jpeg (MozJPEG) | Apache-2.0; MozJPEG: BSD-style/IJG |
 | `webp.js`, `webp_enc_simd.wasm` | @jsquash/webp (libwebp) | Apache-2.0; libwebp: BSD-3-Clause |
-| `avif.js`, `avif_enc.wasm` | @jsquash/avif (libavif, libaom) | Apache-2.0; libavif/libaom: BSD-2-Clause |
+| `avif*` | @jsquash/avif (libavif, libaom) | Apache-2.0; libavif/libaom: BSD-2-Clause |
+| `jxl*` | @jsquash/jxl (libjxl) | Apache-2.0; libjxl: BSD-3-Clause |
+| `svgo.js` | svgo | MIT |
 | `oxipng.js`, `squoosh_oxipng_bg.wasm` | @jsquash/oxipng (OxiPNG) | Apache-2.0; OxiPNG: MIT |
 | `upng.js` | upng-js, pako | MIT |
 | `pica.js` | pica | MIT |
