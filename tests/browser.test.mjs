@@ -26,7 +26,11 @@ before(async () => {
   await new Promise((resolve) => server.once('listening', resolve));
   browser = await playwright[engine].launch({ executablePath: process.env.CHROMIUM_PATH });
   page = await browser.newPage({ locale: 'en-US' });
-  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('pageerror', (e) => {
+    // WebKit reports this for a worker stopped while it loads; the page tries again by itself.
+    if (engine === 'webkit' && e.message === 'Importing a module script failed.') return;
+    problems.push(e.message);
+  });
   await page.goto(`http://localhost:${server.address().port}/`);
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.waitForTimeout(500);
