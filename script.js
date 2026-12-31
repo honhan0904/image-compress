@@ -375,8 +375,8 @@ let run = null; // { queue, total, done }
 
 function call(worker, message, transfer = []) {
   return new Promise((resolve, reject) => {
-    worker.onmessage = ({ data }) => resolve(data);
-    worker.onerror = (event) => reject(new Error(event.message || 'Worker failed'));
+    worker.onmessage = ({ data }) => { worker.answered = true; resolve(data); };
+    worker.onerror = (event) => { event.preventDefault(); reject(new Error(event.message || 'Worker failed')); };
     worker.postMessage(message, transfer);
   });
 }
@@ -420,15 +420,20 @@ async function compress(queue) {
       item.state = 'working';
       render(item);
       let result;
-      try {
-        result = await processItem(workers[slot], item, own, spare);
-      } catch (error) {
-        // A crash (usually out of memory) leaves the worker unusable.
-        result = { status: 'error', message: error.message };
-        if (run === current) {
-          workers[slot].terminate();
+      for (let attempt = 1; !result; attempt++) {
+        const worker = workers[slot];
+        try {
+          result = await processItem(worker, item, own, spare);
+        } catch (error) {
+          if (run !== current) return;
+          // A crash (usually out of memory) leaves the worker unusable.
+          worker.terminate();
           workers[slot] = newWorker();
+          // Safari sometimes fails to load a worker right after others were stopped.
+          if (worker.answered || attempt === 4) result = { status: 'error', message: error.message };
+          else await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
         }
+        if (run !== current) return;
       }
       if (run !== current) return;
       item.state = result.status;
