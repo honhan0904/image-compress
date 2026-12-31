@@ -13,6 +13,11 @@ const store = {
   set(key, value) { try { localStorage.setItem(`image-compress.${key}`, JSON.stringify(value)); } catch { /* private mode */ } },
 };
 
+// Storage can hold anything: an older version's data, or damage.
+const savedObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
+const savedPresets = () => [store.get('presets')].flat().filter((p) => typeof p?.name === 'string')
+  .map(({ name, values }) => ({ name, values: savedObject(values) }));
+
 /** @type {{file:File, state:string, el:HTMLElement, key?:string, result?:object, ownQuality?:number, edits?:object, preview?:Blob}[]} */
 let items = [];
 
@@ -157,7 +162,7 @@ function presetChip(label, iconName, values) {
 function renderPresets() {
   const builtIn = Object.entries(PRESETS).map(([name, { icon: iconName, ...values }]) =>
     presetChip(t(`preset${name}`), iconName, values));
-  const own = (store.get('presets') ?? []).map(({ name, values }) => {
+  const own = savedPresets().map(({ name, values }) => {
     const group = document.createElement('span');
     group.className = 'chip-group';
     const remove = document.createElement('button');
@@ -166,7 +171,7 @@ function renderPresets() {
     remove.innerHTML = icon('close');
     remove.ariaLabel = remove.title = t('deletePreset', { name });
     remove.addEventListener('click', () => {
-      store.set('presets', store.get('presets').filter((p) => p.name !== name));
+      store.set('presets', savedPresets().filter((p) => p.name !== name));
       snackbar(t('presetDeleted', { name }));
       renderPresets();
     });
@@ -190,7 +195,7 @@ function renderPresets() {
 $('presetDialog').addEventListener('close', () => {
   const name = $('presetName').value.trim();
   if ($('presetDialog').returnValue !== 'save' || !name) return;
-  const others = (store.get('presets') ?? []).filter((p) => p.name !== name);
+  const others = savedPresets().filter((p) => p.name !== name);
   store.set('presets', [...others, { name, values: formValues() }]);
   renderPresets();
 });
@@ -781,10 +786,11 @@ function snackbar(text) {
 // --- Theme, language, start --------------------------------------------------------------------
 
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
-const isDark = () => (store.get('theme') ?? (systemDark.matches ? 'dark' : 'light')) === 'dark';
+const savedTheme = () => [store.get('theme')].find((v) => v === 'dark' || v === 'light');
+const isDark = () => (savedTheme() ?? (systemDark.matches ? 'dark' : 'light')) === 'dark';
 
 function renderTheme() {
-  document.documentElement.style.colorScheme = store.get('theme') ?? '';
+  document.documentElement.style.colorScheme = savedTheme() ?? '';
   $('themeBtn').innerHTML = icon(isDark() ? 'light_mode' : 'dark_mode');
   $('themeBtn').ariaLabel = $('themeBtn').title = t(isDark() ? 'themeLight' : 'themeDark');
 }
@@ -805,7 +811,7 @@ $('langBtn').addEventListener('click', () => {
 });
 addEventListener('beforeunload', (event) => { if (run) event.preventDefault(); });
 
-setValues(store.get('settings') ?? {});
+setValues(savedObject(store.get('settings')));
 applyLang(store.get('lang') ?? navigator.language.slice(0, 2));
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

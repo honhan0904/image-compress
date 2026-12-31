@@ -8,7 +8,7 @@
 | `jxl*` | @jsquash/jxl (libjxl) | Apache-2.0; libjxl: BSD-3-Clause |
 | `svgo.js` | svgo | MIT |
 | `oxipng.js`, `squoosh_oxipng_bg.wasm` | @jsquash/oxipng (OxiPNG) | Apache-2.0; OxiPNG: MIT |
-| `upng.js` | upng-js, pako | MIT |
+| `upng.js` | upng-js (one fix, see tools/build-vendor.mjs), pako | MIT |
 | `pica.js` | pica | MIT |
 | `fflate.js` | fflate | MIT |
 | `heic-to.js` | [heic-to](https://github.com/hoppergee/heic-to) (libheif), unmodified | LGPL-3.0 |

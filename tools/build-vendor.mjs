@@ -54,11 +54,24 @@ const entries = {
   pica: `import Pica from 'pica'; export default Pica;`,
   fflate: `export { zipSync } from 'fflate';`,
 };
+// upng-js leaves only 100 bytes for everything except pixels, which cuts off tiny
+// images (a palette needs up to 1 KB) and noisy ones (one extra byte per row).
+const roomyPng = {
+  name: 'roomy-png',
+  setup(b) {
+    b.onLoad({ filter: /UPNG\.js$/ }, async ({ path }) => {
+      const source = await readFile(path, 'utf8');
+      const tight = 'bufs[0].byteLength*bufs.length+100';
+      if (!source.includes(tight)) throw new Error('upng-js changed: check whether this patch is still needed');
+      return { contents: source.replace(tight, 'Math.ceil(bufs[0].byteLength*bufs.length*1.01)+h+4000'), loader: 'js' };
+    });
+  },
+};
 for (const [name, contents] of Object.entries(entries)) {
   await build({
     stdin: { contents, resolveDir: '.', loader: 'js' },
     outfile: `${out}/${name}.js`,
-    bundle: true, format: 'esm', minify: true, target: 'es2022',
+    bundle: true, format: 'esm', minify: true, target: 'es2022', plugins: [roomyPng],
     platform: 'browser',
     external: ['module', 'fs', 'path', 'url', './avif_enc_mt.js'],
     define: { 'process.env.NODE_ENV': '"production"' },
@@ -133,7 +146,7 @@ await writeFile(`${out}/THIRD_PARTY.md`, `# Third-party files in this folder
 | \`jxl*\` | @jsquash/jxl (libjxl) | Apache-2.0; libjxl: BSD-3-Clause |
 | \`svgo.js\` | svgo | MIT |
 | \`oxipng.js\`, \`squoosh_oxipng_bg.wasm\` | @jsquash/oxipng (OxiPNG) | Apache-2.0; OxiPNG: MIT |
-| \`upng.js\` | upng-js, pako | MIT |
+| \`upng.js\` | upng-js (one fix, see tools/build-vendor.mjs), pako | MIT |
 | \`pica.js\` | pica | MIT |
 | \`fflate.js\` | fflate | MIT |
 | \`heic-to.js\` | [heic-to](https://github.com/hoppergee/heic-to) (libheif), unmodified | LGPL-3.0 |

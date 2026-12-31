@@ -4,7 +4,7 @@
 // It also adds the two headers that let AVIF encode on several threads. GitHub
 // Pages cannot send them itself, so threads start working on the second visit.
 const APP_CACHE = 'image-compress-app-v1';
-const VENDOR_CACHE = 'image-compress-vendor-v1'; // bump after rebuilding vendor/
+const VENDOR_CACHE = 'image-compress-vendor-v2'; // bump after rebuilding vendor/
 
 const APP = ['./', 'styles.css', 'script.js', 'js/i18n.js', 'js/editor.js', 'js/geometry.js',
   'js/metadata.js', 'js/webp-animation.js', 'js/worker.js', 'icon.svg', 'manifest.webmanifest'];
