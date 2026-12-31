@@ -428,10 +428,12 @@ async function compress(queue) {
           if (run !== current) return;
           // A crash (usually out of memory) leaves the worker unusable.
           worker.terminate();
-          workers[slot] = newWorker();
           // Safari sometimes fails to load a worker right after others were stopped.
-          if (worker.answered || attempt === 4) result = { status: 'error', message: error.message };
+          if (worker.answered || attempt === 5) result = { status: 'error', message: error.message };
           else await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
+          if (run !== current) return;
+          // Made only now: a load error before it is given work would go unnoticed.
+          workers[slot] = newWorker();
         }
         if (run !== current) return;
       }
